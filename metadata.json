@@ -1,0 +1,6 @@
+{
+  "name": "Stumble Timoteo",
+  "description": "Juego Battle Royale estilo Stumble Guys en 3D: compite con 32 jugadores a través de carreras de obstáculos, saltos, planchas, trampas giratorias y rondas eliminatorias por la Corona.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
