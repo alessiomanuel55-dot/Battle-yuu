@@ -50,6 +50,31 @@ class StumbleGameEngine(
         "VipCat", "GlitchKitten", "StormPaws", "OmegaGato", "ZippyKitty", "LuckyCat"
     )
 
+    var spectatingPlayerId: Int = 0
+    var isSpectating: Boolean = false
+
+    fun getActiveSpectatePlayer(): StumblePlayer? {
+        val alive = players.filter { !it.isEliminated }
+        if (alive.isEmpty()) return localPlayer
+        return alive.find { it.id == spectatingPlayerId } ?: alive.sortedByDescending { it.z }.firstOrNull()
+    }
+
+    fun spectateNextPlayer() {
+        val alive = players.filter { !it.isEliminated }
+        if (alive.isEmpty()) return
+        val currentIndex = alive.indexOfFirst { it.id == spectatingPlayerId }
+        val nextIndex = if (currentIndex < 0) 0 else (currentIndex + 1) % alive.size
+        spectatingPlayerId = alive[nextIndex].id
+    }
+
+    fun spectatePrevPlayer() {
+        val alive = players.filter { !it.isEliminated }
+        if (alive.isEmpty()) return
+        val currentIndex = alive.indexOfFirst { it.id == spectatingPlayerId }
+        val prevIndex = if (currentIndex <= 0) alive.size - 1 else currentIndex - 1
+        spectatingPlayerId = alive[prevIndex].id
+    }
+
     fun startRound(
         round: TournamentRound,
         mapType: StumbleMapType,
@@ -63,6 +88,8 @@ class StumbleGameEngine(
         isMatchStarted = false
         isRoundOver = false
         qualifiedCount = 0
+        isSpectating = false
+        spectatingPlayerId = 1
 
         players.clear()
         obstacles.clear()
@@ -121,10 +148,11 @@ class StumbleGameEngine(
         // 2. Generate Map Obstacles
         generateMapObstacles(mapType)
 
-        // Reset camera
-        camera.x = player.x
-        camera.y = player.y - 200f
-        camera.z = player.z - 260f
+        // Reset 360 Camera to focus behind local player
+        camera.targetX = player.x
+        camera.targetY = player.y
+        camera.targetZ = player.z
+        camera.resetCamera()
     }
 
     private fun generateMapObstacles(mapType: StumbleMapType) {
@@ -346,8 +374,16 @@ class StumbleGameEngine(
 
             if (player.isLocal) {
                 if (!player.isStumbled && !player.isQualified) {
-                    inputX = moveInputX
-                    inputZ = -moveInputY // Virtual joystick up is forward (+Z)
+                    // Transform virtual joystick input (UP = forward along camera view vector)
+                    val joyX = moveInputX
+                    val joyForward = -moveInputY
+
+                    val yawRad = Math.toRadians(camera.yawDeg.toDouble())
+                    val cosY = cos(yawRad).toFloat()
+                    val sinY = sin(yawRad).toFloat()
+
+                    inputX = joyX * cosY + joyForward * sinY
+                    inputZ = joyForward * cosY - joyX * sinY
                 }
             } else {
                 // BOT AI BEHAVIOR
@@ -509,7 +545,60 @@ class StumbleGameEngine(
                 }
             }
 
-            // 4. OBSTACLE COLLISIONS
+            // 3.5. PLAYER-TO-PLAYER PHYSICS COLLISIONS (Bumping)
+        val activePlayers = players.filter { !it.isEliminated && it.respawnTimer <= 0f }
+        val numActive = activePlayers.size
+        val bodyRadius = 16f
+
+        for (i in 0 until numActive) {
+            val p1 = activePlayers[i]
+            for (j in i + 1 until numActive) {
+                val p2 = activePlayers[j]
+
+                val dx = p2.x - p1.x
+                val dz = p2.z - p1.z
+                val dy = p2.y - p1.y
+                val distSq = dx * dx + dz * dz
+
+                if (kotlin.math.abs(dy) < 30f && distSq < (bodyRadius * 2f) * (bodyRadius * 2f) && distSq > 0.001f) {
+                    val dist = sqrt(distSq)
+                    val minDist = bodyRadius * 2f
+                    val overlap = minDist - dist
+
+                    val nx = dx / dist
+                    val nz = dz / dist
+
+                    // Separate positions physically
+                    val push = overlap * 0.5f
+                    p1.x -= nx * push
+                    p1.z -= nz * push
+                    p2.x += nx * push
+                    p2.z += nz * push
+
+                    // Elastic momentum bounce
+                    val relVx = p1.vx - p2.vx
+                    val relVz = p1.vz - p2.vz
+                    val velAlongNormal = relVx * nx + relVz * nz
+
+                    if (velAlongNormal > 0f) {
+                        val impulse = velAlongNormal * 0.75f
+                        p1.vx -= nx * impulse
+                        p1.vz -= nz * impulse
+                        p2.vx += nx * impulse
+                        p2.vz += nz * impulse
+
+                        if (impulse > 50f) {
+                            if (p1.isLocal || p2.isLocal) {
+                                soundManager.playBonkSound()
+                            }
+                            spawnHitStars((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f, (p1.z + p2.z) * 0.5f)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. OBSTACLE COLLISIONS
             for (obs in obstacles) {
                 when (obs) {
                     is Obstacle3D.RotatingHammer -> {
@@ -654,16 +743,28 @@ class StumbleGameEngine(
             }
         }
 
-        // 6. Camera Smooth Follow (Follows local player or spectates 1st place)
-        val targetPlayer = localPlayer ?: players.firstOrNull { !it.isEliminated }
-        if (targetPlayer != null) {
-            val targetCamX = targetPlayer.x
-            val targetCamY = targetPlayer.y - 180f
-            val targetCamZ = targetPlayer.z - 260f
+        // 6. Camera Smooth Follow (Focuses local player or spectated player in 360 3rd-Person view)
+        val isLocalFinishedOrEliminated = localPlayer?.isEliminated == true || localPlayer?.isQualified == true
+        if (isLocalFinishedOrEliminated) {
+            if (!isSpectating) {
+                isSpectating = true
+                val topRunner = players.filter { !it.isEliminated && !it.isLocal }.maxByOrNull { it.z }
+                if (topRunner != null) {
+                    spectatingPlayerId = topRunner.id
+                }
+            }
+        }
 
-            camera.x += (targetCamX - camera.x) * (dt * 8f)
-            camera.y += (targetCamY - camera.y) * (dt * 6f)
-            camera.z += (targetCamZ - camera.z) * (dt * 8f)
+        val targetPlayer = if (isSpectating) {
+            getActiveSpectatePlayer()
+        } else {
+            localPlayer ?: players.firstOrNull { !it.isEliminated }
+        }
+
+        if (targetPlayer != null) {
+            camera.targetX += (targetPlayer.x - camera.targetX) * (dt * 12f)
+            camera.targetY += (targetPlayer.y - camera.targetY) * (dt * 10f)
+            camera.targetZ += (targetPlayer.z - camera.targetZ) * (dt * 12f)
         }
 
         // 7. Update Particles

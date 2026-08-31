@@ -282,7 +282,8 @@ fun StumbleGameHUD(
     totalToQualify: Int,
     localRank: Int,
     isLocalQualified: Boolean,
-    progressFrac: Float
+    progressFrac: Float,
+    onResetCamera: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -295,21 +296,41 @@ fun StumbleGameHUD(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Map & Round info
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color.Black.copy(alpha = 0.65f),
-                border = androidx.compose.foundation.BorderStroke(1.5.dp, NeonCyan)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            // Left: Map info + 360 Cam Reset
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.Black.copy(alpha = 0.65f),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, NeonCyan)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "🏟️ ${mapType.title}",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = NeonCyan,
+                    shadowElevation = 4.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Color.White),
+                    modifier = Modifier.clickable { onResetCamera() }
                 ) {
                     Text(
-                        text = "🏟️ ${mapType.title}",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
+                        text = "🔄 CAM 360°",
+                        color = Color.Black,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     )
                 }
             }
@@ -815,6 +836,91 @@ fun StumbleVictoryRoyaleScreen(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Black
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Spectator Camera Control Overlay (Activates on Elimination or Qualification)
+ */
+@Composable
+fun StumbleSpectatorOverlay(
+    spectatedPlayerName: String,
+    onNextPlayer: () -> Unit,
+    onPrevPlayer: () -> Unit,
+    onResetCamera: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Banner
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.Black.copy(alpha = 0.75f),
+            border = androidx.compose.foundation.BorderStroke(2.dp, NeonCyan),
+            shadowElevation = 8.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "👁️ MODO ESPECTADOR (360°)",
+                    color = YellowLaser,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Black
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Viendo a: $spectatedPlayerName",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Navigation Controls: Prev Player, Reset Cam, Next Player
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = onPrevPlayer,
+                colors = ButtonDefaults.buttonColors(containerColor = DarkGameCard),
+                shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color.White)
+            ) {
+                Text("◀ ANTERIOR", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Button(
+                onClick = onResetCamera,
+                colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color.White)
+            ) {
+                Text("🔄 CAM 360°", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Black)
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Button(
+                onClick = onNextPlayer,
+                colors = ButtonDefaults.buttonColors(containerColor = DarkGameCard),
+                shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color.White)
+            ) {
+                Text("SIGUIENTE ▶", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

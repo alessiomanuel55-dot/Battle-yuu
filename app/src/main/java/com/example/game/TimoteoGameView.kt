@@ -2,6 +2,7 @@ package com.example.game
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -20,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -130,11 +133,22 @@ fun TimoteoGameView() {
 
     // 60 FPS Continuous Game Loop
     // Load all Skin Bitmaps once
-    val skinBitmaps = mutableMapOf<Int, ImageBitmap>()
-    StumbleSkin.entries.forEach { skin ->
-        if (skin.imageRes != null) {
-            skinBitmaps[skin.imageRes] = ImageBitmap.imageResource(id = skin.imageRes)
+    val context = LocalContext.current
+    val skinBitmaps = remember {
+        val map = mutableMapOf<Int, ImageBitmap>()
+        StumbleSkin.entries.forEach { skin ->
+            skin.imageRes?.let { resId ->
+                try {
+                    val bmp = android.graphics.BitmapFactory.decodeResource(context.resources, resId)
+                    if (bmp != null) {
+                        map[resId] = bmp.asImageBitmap()
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
         }
+        map
     }
 
     LaunchedEffect(screenState) {
@@ -248,12 +262,25 @@ fun TimoteoGameView() {
 
                 val localP = gameEngine.localPlayer
                 val isLocalQualified = localP?.isQualified == true
+                val isLocalEliminated = localP?.isEliminated == true
+                val isSpectating = gameEngine.isSpectating || isLocalQualified || isLocalEliminated
+
                 val progressFrac = if (localP != null && currentMap.trackLength > 0f) {
                     (localP.z / currentMap.trackLength).coerceIn(0f, 1f)
                 } else 0f
 
-                // 3D Canvas
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                // 3D Canvas with 360° Touch Drag Gesture Controls
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                gameEngine.camera.yawDeg += dragAmount.x * 0.45f
+                                gameEngine.camera.pitchDeg = (gameEngine.camera.pitchDeg - dragAmount.y * 0.3f).coerceIn(5f, 75f)
+                            }
+                        }
+                ) {
                     drawStumble3DWorld(
                         camera = gameEngine.camera,
                         mapType = currentMap,
@@ -276,7 +303,8 @@ fun TimoteoGameView() {
                     totalToQualify = gameEngine.totalToQualify,
                     localRank = (gameEngine.players.filter { !it.isEliminated }.sortedByDescending { it.z }.indexOfFirst { it.isLocal } + 1).coerceAtLeast(1),
                     isLocalQualified = isLocalQualified,
-                    progressFrac = progressFrac
+                    progressFrac = progressFrac,
+                    onResetCamera = { gameEngine.camera.resetCamera() }
                 )
 
                 // 3-2-1 Countdown Overlay
@@ -284,27 +312,40 @@ fun TimoteoGameView() {
                     StumbleCountdownOverlay(secondsRemaining = gameEngine.countdownSeconds)
                 }
 
-                // Floating Virtual Joystick (Bottom Left)
-                StumbleVirtualJoystick(
-                    onMove = { x, y ->
-                        moveInputX = x
-                        moveInputY = y
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 24.dp, bottom = 28.dp)
-                )
+                if (isSpectating) {
+                    // Spectator Camera Overlay
+                    val spectatedPlayer = gameEngine.getActiveSpectatePlayer()
+                    StumbleSpectatorOverlay(
+                        spectatedPlayerName = spectatedPlayer?.name ?: "Jugador",
+                        onNextPlayer = { gameEngine.spectateNextPlayer() },
+                        onPrevPlayer = { gameEngine.spectatePrevPlayer() },
+                        onResetCamera = { gameEngine.camera.resetCamera() },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 20.dp)
+                    )
+                } else {
+                    // Active Play Controls (Bottom Left & Right)
+                    StumbleVirtualJoystick(
+                        onMove = { x, y ->
+                            moveInputX = x
+                            moveInputY = y
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 24.dp, bottom = 28.dp)
+                    )
 
-                // Action Buttons: Jump, Dive, Slap, Emotes (Bottom Right)
-                StumbleActionButtons(
-                    onJump = { gameEngine.performJump() },
-                    onDive = { gameEngine.performDive() },
-                    onSlap = { gameEngine.performSlap() },
-                    onEmote = { em -> gameEngine.sendEmote(em) },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 20.dp, bottom = 28.dp)
-                )
+                    StumbleActionButtons(
+                        onJump = { gameEngine.performJump() },
+                        onDive = { gameEngine.performDive() },
+                        onSlap = { gameEngine.performSlap() },
+                        onEmote = { em -> gameEngine.sendEmote(em) },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 20.dp, bottom = 28.dp)
+                    )
+                }
             }
 
             GameScreenState.ROUND_ELIMINATION_CEREMONY -> {

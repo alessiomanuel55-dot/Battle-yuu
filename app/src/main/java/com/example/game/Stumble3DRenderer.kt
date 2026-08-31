@@ -22,15 +22,33 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * 3D Camera System with Dynamic 3rd-Person Follow for Battle Royale
+ * 3D Camera System with 360-Degree Orbit, Pitch Tilt & Dynamic Spectator Follow
  */
 data class StumbleCamera(
-    var x: Float = 0f,
-    var y: Float = -220f,
-    var z: Float = -280f,
-    var pitchDeg: Float = 24f,
+    var targetX: Float = 0f,
+    var targetY: Float = 0f,
+    var targetZ: Float = 0f,
+    var yawDeg: Float = 0f,        // Horizontal 360° orbit angle
+    var pitchDeg: Float = 22f,     // Vertical pitch angle (5° to 75°)
+    var orbitDist: Float = 135f,   // Camera distance behind target
     val fov: Float = 550f
 ) {
+    // Backward-compatible properties for target coordinates
+    var x: Float
+        get() = targetX
+        set(value) { targetX = value }
+    var y: Float
+        get() = targetY
+        set(value) { targetY = value }
+    var z: Float
+        get() = targetZ
+        set(value) { targetZ = value }
+
+    fun resetCamera() {
+        yawDeg = 0f
+        pitchDeg = 22f
+    }
+
     fun project(
         worldX: Float,
         worldY: Float,
@@ -38,27 +56,39 @@ data class StumbleCamera(
         screenWidth: Float,
         screenHeight: Float
     ): ProjectedPoint {
-        val relX = worldX - x
-        val relY = worldY - y
-        val relZ = worldZ - z
+        val relX = worldX - targetX
+        val relY = worldY - targetY
+        val relZ = worldZ - targetZ
 
-        // Rotate by camera pitch
-        val pitchRad = Math.toRadians(pitchDeg.toDouble()).toFloat()
-        val cosP = cos(pitchRad)
-        val sinP = sin(pitchRad)
+        // 1. Horizontal 360° Orbit (Yaw)
+        val yawRad = Math.toRadians(yawDeg.toDouble())
+        val cosY = cos(yawRad).toFloat()
+        val sinY = sin(yawRad).toFloat()
 
-        val rotY = relY * cosP - relZ * sinP
-        val rotZ = relY * sinP + relZ * cosP
+        val rotX1 = relX * cosY - relZ * sinY
+        val rotZ1 = relX * sinY + relZ * cosY
 
-        val safeRotZ = rotZ.coerceAtLeast(-fov + 100f)
+        // 2. Vertical Pitch Tilt
+        val pitchRad = Math.toRadians(pitchDeg.toDouble())
+        val cosP = cos(pitchRad).toFloat()
+        val sinP = sin(pitchRad).toFloat()
+
+        val rotY2 = relY * cosP - rotZ1 * sinP
+        val rotZ2 = relY * sinP + rotZ1 * cosP
+
+        // 3. Eye depth calculation
+        val eyeZ = rotZ2 + orbitDist
+        val safeRotZ = eyeZ.coerceAtLeast(-fov + 80f)
+
+        // 4. Perspective Projection
         val scale = fov / (fov + safeRotZ)
         val cx = screenWidth / 2f
         val cy = screenHeight * 0.52f
 
-        val sx = cx + relX * scale
-        val sy = cy + rotY * scale
+        val sx = cx + rotX1 * scale
+        val sy = cy + rotY2 * scale
 
-        return ProjectedPoint(sx, sy, scale, rotZ)
+        return ProjectedPoint(sx, sy, scale, safeRotZ)
     }
 }
 
@@ -450,7 +480,7 @@ fun DrawScope.drawStumble3DWorld(
             val cx = proj.screenX
             val cy = proj.screenY
 
-            // A. Ground Shadow
+            // A. Ground Shadow & 3rd-Person Local Player Ring
             val shadowProj = camera.project(player.x, 0f, player.z, screenWidth, screenHeight)
             val shadowW = 54f * shadowProj.scale
             val shadowH = 18f * shadowProj.scale
@@ -460,15 +490,34 @@ fun DrawScope.drawStumble3DWorld(
                 size = Size(shadowW, shadowH)
             )
 
+            if (player.isLocal) {
+                val ringW = 68f * shadowProj.scale
+                val ringH = 24f * shadowProj.scale
+                drawOval(
+                    color = YellowLaser.copy(alpha = 0.85f),
+                    topLeft = Offset(shadowProj.screenX - ringW / 2f, shadowProj.screenY - ringH / 2f),
+                    size = Size(ringW, ringH),
+                    style = Stroke(width = 3.5f * shadowProj.scale)
+                )
+                drawOval(
+                    color = NeonCyan.copy(alpha = 0.4f),
+                    topLeft = Offset(shadowProj.screenX - (ringW + 12f * shadowProj.scale) / 2f, shadowProj.screenY - (ringH + 6f * shadowProj.scale) / 2f),
+                    size = Size(ringW + 12f * shadowProj.scale, ringH + 6f * shadowProj.scale),
+                    style = Stroke(width = 1.5f * shadowProj.scale)
+                )
+            }
+
             // B. Render Character Model (Bitmap or Vector)
             if (player.skin.imageRes != null && skinBitmaps.containsKey(player.skin.imageRes)) {
                 val bmp = skinBitmaps[player.skin.imageRes]!!
-                val targetSize = 64f * scale
+                val targetWidth = 60f * scale
                 val srcWidth = bmp.width.toFloat()
                 val srcHeight = bmp.height.toFloat()
-                val scaleRatio = targetSize / srcWidth
+                val scaleRatio = targetWidth / srcWidth
+                val drawWidth = srcWidth * scaleRatio
+                val drawHeight = srcHeight * scaleRatio
                 
-                translate(left = cx - (srcWidth * scaleRatio) / 2f, top = cy - (srcHeight * scaleRatio) / 2f - 10f * scale) {
+                translate(left = cx - drawWidth / 2f, top = cy - drawHeight / 2f) {
                     scale(scaleRatio, scaleRatio, pivot = Offset.Zero) {
                         drawImage(image = bmp)
                     }
